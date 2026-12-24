@@ -8,12 +8,16 @@ it free.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 
+import anthropic
+import httpx
 import pytest
+from pydantic import SecretStr
 
 from app.core.config import get_settings
 from app.core.rate_limit import limiter
-from app.generation.llm import StubLLMClient
+from app.generation.llm import AnthropicClient, StubLLMClient
 from app.web import demo_ui
 from tests.integration.conftest import requires_corpus
 
@@ -93,14 +97,37 @@ def test_ai_answers_are_rate_limited_per_visitor(monkeypatch: pytest.MonkeyPatch
     assert not other_visitor.answer.startswith("⏳")
 
 
-def test_spent_budget_is_shown_politely(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "llm_daily_budget_usd", 0.0)
+def _reject_the_key(**_request: object) -> None:
+    raise anthropic.AuthenticationError(
+        "Error code: 401 - invalid x-api-key",
+        response=httpx.Response(401, request=httpx.Request("POST", "https://provider.test")),
+        body=None,
+    )
+
+
+def test_spent_budget_or_failed_model_call_is_shown_politely(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_daily_budget_usd", 0.0)
     stub = StubLLMClient("Answer [1].")
     result = demo_ui.ask(MARCUS, BONUS, "203.0.113.7", llm=stub)
 
     assert result.answer.startswith("⚠️")
     assert "daily budget" in result.answer
     assert stub.calls == []
+
+    # A rejected key used to reach the page as the provider's raw error text.
+    monkeypatch.setattr(settings, "llm_daily_budget_usd", None)
+    monkeypatch.setattr(settings, "anthropic_api_key", SecretStr("sk-ant-expired-test-key"))
+    client = AnthropicClient()
+    client._client = SimpleNamespace(messages=SimpleNamespace(create=_reject_the_key))
+    result = demo_ui.ask(MARCUS, BONUS, "203.0.113.7", llm=client)
+
+    assert result.answer.startswith("⚠️")
+    assert "Search still works" in result.answer
+    assert "401" not in result.answer
+    assert "x-api-key" not in result.answer
 
 
 def test_visitor_address_comes_from_the_proxy_entry(monkeypatch: pytest.MonkeyPatch) -> None:

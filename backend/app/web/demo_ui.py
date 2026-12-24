@@ -18,7 +18,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from app.api.errors import BudgetExhaustedError, ConfigurationError
+from app.api.errors import BudgetExhaustedError, ConfigurationError, ModelUnavailableError
 from app.core.config import get_settings
 from app.core.identity import Identity, resolve_identity
 from app.core.rate_limit import address_from, limiter
@@ -84,7 +84,7 @@ def ask(persona: str, question: str, visitor: str, *, llm: LLMClient | None = No
         try:
             service = QueryService(session, get_embedder(), llm or AnthropicClient())
             outcome = service.answer(question.strip(), identity, include_debug=True)
-        except (BudgetExhaustedError, ConfigurationError) as exc:
+        except (BudgetExhaustedError, ConfigurationError, ModelUnavailableError) as exc:
             return DemoResult(f"⚠️ {exc.message}", "", _who(identity))
         service.log(f"ui-{uuid.uuid4()}", identity, question.strip(), Filters(), outcome)
 

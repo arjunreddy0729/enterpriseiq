@@ -86,6 +86,22 @@ class ConfigurationError(AppError):
     code = "configuration_error"
 
 
+class ModelUnavailableError(AppError):
+    """The AI provider rejected the call or could not be reached.
+
+    What the provider said goes to the logs, because it can name keys, limits
+    and request ids. The caller gets one plain sentence. Retrieval still works.
+    """
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    code = "model_unavailable"
+
+    def __init__(self) -> None:
+        super().__init__(
+            "AI-written answers aren't available right now. Search still works and costs nothing."
+        )
+
+
 def _envelope(
     status_code: int,
     code: str,

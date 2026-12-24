@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from app.api.errors import ConfigurationError
+from app.api.errors import ConfigurationError, ModelUnavailableError
 from app.core.config import estimate_cost_usd, get_settings
 from app.core.logging import get_logger
 
@@ -140,10 +140,10 @@ class AnthropicClient:
             response = client.messages.create(**request)
         except anthropic.APIStatusError as exc:
             logger.error("llm_api_error", status=exc.status_code, message=str(exc))
-            raise
+            raise ModelUnavailableError from exc
         except anthropic.APIConnectionError as exc:
             logger.error("llm_connection_error", error=str(exc))
-            raise
+            raise ModelUnavailableError from exc
 
         latency_ms = int((time.perf_counter() - started) * 1000)
 
