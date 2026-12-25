@@ -5,9 +5,13 @@ name: Deploy demo
 # updates; nothing is ever edited on Hugging Face directly.
 #
 # One-time setup (see docs/deploy.md):
-#   repository secret   HF_TOKEN  - a Hugging Face token with write access
+#   on the Space        this workflow, added under Trusted Publishers
 #   repository variable HF_SPACE  - e.g. your-hf-username/enterpriseiq
-# Without them this workflow skips instead of failing, so the repo works
+# There is no Hugging Face token to store. Each run proves which repo and
+# workflow it is, and gets a token that lasts an hour and can only write to
+# this one Space.
+#
+# Without HF_SPACE this workflow skips instead of failing, so the repo works
 # before a Space exists.
 
 on:
@@ -23,8 +27,17 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Pushes only. The branch filter above also matches a pull request from a
+    # fork whose branch is called main, and code from there must never reach
+    # the Space, which holds the API key.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # to prove to Hugging Face which workflow this is
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,28 +46,40 @@ jobs:
 
       - name: Push to the Hugging Face Space
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SPACE: ${{ vars.HF_SPACE }}
         run: |
-          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
-            missing=""
-            [ -z "$HF_TOKEN" ] && missing="secret HF_TOKEN"
-            [ -z "$HF_SPACE" ] && missing="${missing:+$missing and }variable HF_SPACE"
-
+          if [ -z "$HF_SPACE" ]; then
             # Skip, but loudly. A green check that deployed nothing looks
             # exactly like one that did, which is how this workflow reported
             # eleven consecutive successes while no Space ever existed.
-            echo "::warning title=Demo NOT deployed::Skipped: $missing not set. See docs/deploy.md."
+            echo "::warning title=Demo NOT deployed::Skipped: variable HF_SPACE not set. See docs/deploy.md."
             {
               echo "### :warning: Demo NOT deployed"
               echo
-              echo "Skipped because **$missing** is not set under"
+              echo "Skipped because the variable **HF_SPACE** is not set under"
               echo "Settings → Secrets and variables → Actions."
               echo
               echo "Setup steps: \`docs/deploy.md\` → One-time setup."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+
+          # Trade this run's GitHub identity for a short-lived Hugging Face token.
+          id_token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://huggingface.co" | jq -r .value)
+          answer=$(jq -n --arg id "$id_token" --arg space "spaces/$HF_SPACE" '{
+            grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+            subject_token_type: "urn:ietf:params:oauth:token-type:id_token",
+            subject_token: $id,
+            resource: $space
+          }' | curl -sS -H "Content-Type: application/json" --data @- https://huggingface.co/oauth/token)
+          hf_token=$(jq -r '.access_token // empty' <<< "$answer" 2>/dev/null || true)
+          if [ -z "$hf_token" ]; then
+            reason=$(jq -r '.error // "no token"' <<< "$answer" 2>/dev/null || echo "unreadable answer")
+            echo "::error title=Demo NOT deployed::Hugging Face refused this workflow ($reason). Check the Space's Trusted Publishers. See docs/deploy.md."
+            exit 1
+          fi
+          echo "::add-mask::$hf_token"
 
           # The tested commit (GITHUB_SHA is main's tip under workflow_run).
           sha=$(git rev-parse --short HEAD)
@@ -76,7 +101,7 @@ jobs:
           git config user.email "deploy-bot@users.noreply.github.com"
           git add -A
           git commit -q -m "Deploy ${sha} from GitHub"
-          git push -q --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" main
+          git push -q --force "https://user:${hf_token}@huggingface.co/spaces/${HF_SPACE}" main
           url="https://huggingface.co/spaces/${HF_SPACE}"
           echo "Deployed ${sha} to ${url}"
           echo "### Demo deployed" >> "$GITHUB_STEP_SUMMARY"

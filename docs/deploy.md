@@ -120,14 +120,25 @@ price it does not know, because an unpriced model would make the cap read $0.
 
 ### 2. Connect GitHub to the Space
 
-1. Create a Hugging Face token with **write** access (Settings → Access Tokens).
-2. In the GitHub repo, go to **Settings → Secrets and variables → Actions**:
-   - **Secret** `HF_TOKEN`: the token.
-   - **Variable** `HF_SPACE`: `your-hf-username/your-space-name`.
+There is no token to copy. The Space is told which GitHub workflow may write to
+it, and each deploy gets its own token that expires within the hour.
+
+1. On the Space, go to **Settings → Trusted Publishers → Add trusted
+   publisher**, choose **GitHub Actions**, and leave **Read-only** unticked:
+
+   | Field | Value |
+   |---|---|
+   | Repository | `your-github-username/enterpriseiq` |
+   | Branch | `main` |
+   | Workflow | `deploy.yml` |
+
+2. In the GitHub repo, go to **Settings → Secrets and variables → Actions →
+   Variables** and add `HF_SPACE`: `your-hf-username/your-space-name`.
 3. Push to `main`, or run **Actions → Deploy demo → Run workflow**.
 
-Until `HF_TOKEN` and `HF_SPACE` exist, the deploy workflow skips instead of
-failing.
+Until `HF_SPACE` exists, the deploy workflow skips instead of failing. If the
+GitHub repo is ever deleted and created again, remove the publisher and add it
+again: Hugging Face remembers the repo's ID, not only its name.
 
 ## Rehearsing a deploy locally
 
